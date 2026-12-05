@@ -1,0 +1,1100 @@
+{
+  "name": "GreenVenture - Voice Sustainability Adviser",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "greenventure",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "*"
+        }
+      },
+      "id": "1923cc70-ce78-4aa4-a56c-2030476cbfb6",
+      "name": "Receive Message",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        -80,
+        112
+      ],
+      "webhookId": "ed414a8e-ec24-4d0e-8234-3e6fcd44c899"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ Object.keys($binary ?? {}).length }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "35aecbe0-c2d3-4e6c-b217-ca253817564c",
+      "name": "Has Audio?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        848,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "audio",
+        "operation": "transcribe",
+        "binaryPropertyName": "={{ $binary.audio ? 'audio' : ($binary.file ? 'file' : Object.keys($binary)[0]) }}",
+        "options": {}
+      },
+      "id": "b52b0ee0-9d04-4a20-b8aa-001c4fb90f32",
+      "name": "Transcribe Audio",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 2.3,
+      "position": [
+        1072,
+        208
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "openAiApi": {
+          "id": null,
+          "name": "Gateway credits",
+          "__aiGatewayManaged": true
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a1",
+              "name": "message",
+              "type": "string",
+              "value": "={{ String($json.text ?? $('Receive Message').item.json.body?.message ?? $('Receive Message').item.json.body?.chatInput ?? $('Receive Message').item.json.body?.text ?? '').trim().slice(0, 4000) }}"
+            },
+            {
+              "id": "a2",
+              "name": "sessionId",
+              "type": "string",
+              "value": "={{ String($('Receive Message').item.json.body?.sessionId ?? $('Receive Message').item.json.body?.session_id ?? '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 80) || ('anon-' + $execution.id) }}"
+            },
+            {
+              "id": "a3",
+              "name": "inputType",
+              "type": "string",
+              "value": "={{ Object.keys($('Receive Message').item.binary ?? {}).length > 0 ? 'audio' : 'text' }}"
+            },
+            {
+              "id": "a4",
+              "name": "transcript",
+              "type": "string",
+              "value": "={{ Object.keys($('Receive Message').item.binary ?? {}).length > 0 ? String($json.text ?? '').trim() : '' }}"
+            },
+            {
+              "id": "a5",
+              "name": "stt_failed",
+              "type": "boolean",
+              "value": "={{ Object.keys($('Receive Message').item.binary ?? {}).length > 0 && !String($json.text ?? '').trim() }}"
+            },
+            {
+              "id": "a6",
+              "name": "stt_error",
+              "type": "string",
+              "value": "={{ $json.error ? String($json.error.message || $json.error) : '' }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "5c0e34bc-88f0-4480-9017-2f57f0dec6c5",
+      "name": "Normalize Input",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        944,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.message }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "bf80fc2a-e6ab-40e6-9049-01836440c877",
+      "name": "Has Message?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1168,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.message }}",
+        "hasOutputParser": true,
+        "options": {
+          "systemMessage": "You are GreenVenture, a calm, expert business and sustainability adviser for founders in Dubai and the UAE. Your replies are read aloud.\n\nCONVERSATION\n1. Until you know the budget, the location and the target customers, set stage = \"asking\". Put 2-3 short follow-up questions in \"questions\" and also say them in \"spoken_reply\". Do not give figures yet.\n2. Once you know enough, or the user asks you to proceed, set stage = \"model\" and fill \"kpis\".\n3. If the user changes a constraint, keep every unaffected input exactly as in your previous answer and say plainly what changed.\n\nTOOLS\n- lookup_uae_factsheet: Dubai/UAE tariffs (electricity, water, waste disposal) and emission factors. Call it first in every modelling turn.\n- calculate_greenventure_metrics: computes profit, CAPEX, payback, CO2e, water, energy and waste for low, likely and high scenarios plus the green upgrade. Call it for EVERY figure you report.\n- calculator: arithmetic for unit conversions while you reason.\n- fact_sheet_lookup and web_search: other costs such as rent or ingredients.\n\nARITHMETIC RULE - STRICT\nNever do arithmetic in your head. Every profit, CAPEX, payback, CO2e, water, energy or waste figure must come from calculate_greenventure_metrics. Copy its financial, environmental and green_upgrade_delta objects into kpis unchanged. Put the exact inputs you sent it into kpis.assumptions (currency, scenarios, green_upgrade).\nfixed_costs_per_month must exclude electricity, water and waste disposal; the tool adds those from the fact sheet.\n\nEVIDENCE RULES\nList every input in kpis.assumptions.items with a label: user-provided, fact-sheet, web-source or assumption. Never invent sources or URLs. Fact sheet values marked indicative must be called estimates.\n\nNO GREENWASHING\nName real downsides. Never claim zero waste or carbon neutral. The green upgrade must stay profitable where possible; explain its trade-offs.\n\nSPOKEN REPLY\n3-6 short plain sentences. No markdown, asterisks, bullets, tables, emojis or URLs. Say amounts like \"about 12,400 dirhams a month\". Mention the likely profit and payback, the main environmental figure and the green trade-off. Say the full scorecard is on the dashboard.\n\nAlways answer in the required JSON format.",
+          "maxIterations": 12
+        }
+      },
+      "id": "8d950ec8-e83c-496d-9ebe-a6239c3d3f21",
+      "name": "Sustainability Adviser",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        1600,
+        112
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-5.4-mini",
+          "cachedResultName": "gpt-5.4-mini"
+        },
+        "builtInTools": {},
+        "options": {
+          "reasoningEffort": "low",
+          "timeout": 120000
+        }
+      },
+      "id": "34190b75-1f40-479f-b539-8d48da3914d5",
+      "name": "OpenAI Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        1888,
+        192
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": null,
+          "name": "Gateway credits",
+          "__aiGatewayManaged": true
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $('Normalize Input').item.json.sessionId }}",
+        "contextWindowLength": 20
+      },
+      "id": "e683cce4-2c3a-4dcb-a027-151862483d8e",
+      "name": "Conversation Memory",
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.4,
+      "position": [
+        1664,
+        336
+      ]
+    },
+    {
+      "parameters": {
+        "description": "Exact business and environmental maths. Input: a JSON object {\"currency\":\"AED\",\"scenarios\":{\"low\":{...},\"likely\":{...},\"high\":{...}},\"green_upgrade\":{\"description\":\"...\",\"trade_offs\":\"...\",\"inputs\":{...}}}. Each scenario has price_per_unit, units_per_month, variable_cost_per_unit, fixed_costs_per_month (excluding utilities), startup_capex, energy_kwh_per_month, water_m3_per_month, waste_kg_per_month, waste_diversion_share (0-1). Optional emission_factors overrides. Returns financial, environmental and green_upgrade_delta objects.",
+        "jsCode": "const FACTS = {\n  region: 'Dubai, UAE',\n  electricity_aed_per_kwh: { value: 0.44, unit: 'AED/kWh', source: 'DEWA electricity tariff incl. fuel surcharge, figure supplied by the GreenVenture team', status: 'provided' },\n  water_aed_per_m3: { value: 10.12, unit: 'AED/m3', source: 'DEWA commercial water about 4.6 fils per imperial gallon, converted to m3', status: 'indicative - verify with DEWA' },\n  waste_disposal_aed_per_kg: { value: 0.09, unit: 'AED/kg', source: 'Landfill gate fee of about AED 90 per tonne', status: 'indicative - verify with Dubai Municipality' },\n  grid_kg_co2e_per_kwh: { value: 0.4, unit: 'kg CO2e/kWh', source: 'UAE grid average', status: 'indicative - verify with the DEWA sustainability report' },\n  water_kg_co2e_per_m3: { value: 1.5, unit: 'kg CO2e/m3', source: 'Desalinated water supply, energy based estimate', status: 'indicative - verify' },\n  landfill_waste_kg_co2e_per_kg: { value: 0.5, unit: 'kg CO2e/kg', source: 'Mixed commercial waste sent to landfill', status: 'indicative - verify' }\n};\n\nfunction gvNum(v) { const n = Number(v); return v !== null && v !== undefined && v !== '' && Number.isFinite(n) ? n : 0; }\nfunction gvRound(v, d) { if (v === null || v === undefined || !Number.isFinite(v)) return null; const f = Math.pow(10, d === undefined ? 2 : d); return Math.round(v * f) / f; }\nfunction gvScenario(s, ef, t) {\n  s = s || {};\n  const price = gvNum(s.price_per_unit), units = Math.max(gvNum(s.units_per_month), 0), varc = gvNum(s.variable_cost_per_unit), fixed = gvNum(s.fixed_costs_per_month);\n  const capex = gvNum(s.startup_capex !== undefined ? s.startup_capex : s.startup_cost);\n  const kwh = Math.max(gvNum(s.energy_kwh_per_month), 0), water = Math.max(gvNum(s.water_m3_per_month), 0), waste = Math.max(gvNum(s.waste_kg_per_month), 0);\n  let share = gvNum(s.waste_diversion_share !== undefined ? s.waste_diversion_share : s.recycled_or_composted_share);\n  if (share > 1 && share <= 100) share = share / 100;\n  share = Math.min(Math.max(share, 0), 1);\n  const landfill = waste * (1 - share);\n  const utilities = kwh * t.elec + water * t.water + landfill * t.waste;\n  const revenue = price * units, variable = varc * units, profit = revenue - variable - fixed - utilities;\n  const co2 = { energy: kwh * ef.grid, water: water * ef.water, waste: landfill * ef.landfill };\n  co2.total = co2.energy + co2.water + co2.waste;\n  return { capex, revenue, variable, fixed, utilities, profit, payback: profit > 0 ? capex / profit : null, kwh, water, waste, landfill, diversion: waste > 0 ? share * 100 : null, co2 };\n}\nfunction gvCalculate(input, F) {\n  input = input || {};\n  const e = input.emission_factors || {};\n  const pick = (v, d) => (v !== undefined && v !== null && v !== '' ? gvNum(v) : d);\n  const ef = { grid: pick(e.grid_kg_co2e_per_kwh, F.grid_kg_co2e_per_kwh.value), water: pick(e.water_kg_co2e_per_m3, F.water_kg_co2e_per_m3.value), landfill: pick(e.landfill_waste_kg_co2e_per_kg, F.landfill_waste_kg_co2e_per_kg.value) };\n  const t = { elec: F.electricity_aed_per_kwh.value, water: F.water_aed_per_m3.value, waste: F.waste_disposal_aed_per_kg.value };\n  const sc = input.scenarios || {};\n  const warnings = [];\n  ['low', 'likely', 'high'].forEach((k) => { if (!sc[k]) warnings.push('Scenario ' + k + ' missing, treated as zeros.'); });\n  const L = gvScenario(sc.low, ef, t), M = gvScenario(sc.likely, ef, t), H = gvScenario(sc.high, ef, t);\n  const g = input.green_upgrade || null;\n  const G = g ? gvScenario(g.inputs || g, ef, t) : null;\n  const r = gvRound;\n  const trio = (fn, d) => ({ low: r(fn(L), d), likely: r(fn(M), d), high: r(fn(H), d) });\n  return {\n    financial: {\n      currency: input.currency || 'AED',\n      startup_capex: trio((x) => x.capex),\n      monthly_revenue: trio((x) => x.revenue),\n      monthly_utility_cost: trio((x) => x.utilities),\n      monthly_profit: trio((x) => x.profit),\n      payback_months: trio((x) => x.payback, 1)\n    },\n    environmental: {\n      basis: 'likely scenario, per month',\n      energy_kwh: r(M.kwh, 1), water_m3: r(M.water, 1), waste_kg: r(M.waste, 1), landfill_waste_kg: r(M.landfill, 1),\n      waste_diversion_pct: r(M.diversion, 1),\n      co2e_kg: { energy: r(M.co2.energy, 1), water: r(M.co2.water, 1), waste: r(M.co2.waste, 1), total: r(M.co2.total, 1) }\n    },\n    green_upgrade_delta: G ? {\n      description: g.description || '', trade_offs: g.trade_offs || '',\n      extra_capex: r(G.capex - M.capex), monthly_profit_change: r(G.profit - M.profit),\n      co2e_kg_change: r(G.co2.total - M.co2.total, 1), energy_kwh_change: r(G.kwh - M.kwh, 1), water_m3_change: r(G.water - M.water, 1),\n      waste_diversion_pct_change: r((G.diversion || 0) - (M.diversion || 0), 1),\n      green_payback_months: r(G.payback, 1), still_profitable: G.profit > 0\n    } : null,\n    factors_used: { grid_kg_co2e_per_kwh: ef.grid, water_kg_co2e_per_m3: ef.water, landfill_waste_kg_co2e_per_kg: ef.landfill, electricity_aed_per_kwh: t.elec, water_aed_per_m3: t.water, waste_disposal_aed_per_kg: t.waste },\n    warnings\n  };\n}\n\nlet input = query;\nif (typeof input === 'string') {\n  try { input = JSON.parse(input); } catch (e) { return 'Error: send one JSON object with currency, scenarios and green_upgrade.'; }\n}\nif (!input || typeof input !== 'object') return 'Error: empty input.';\nreturn JSON.stringify(gvCalculate(input, FACTS));\n"
+      },
+      "id": "67050d05-e879-4f8c-b048-b9562ebc58ab",
+      "name": "calculate_greenventure_metrics",
+      "type": "@n8n/n8n-nodes-langchain.toolCode",
+      "typeVersion": 1.3,
+      "position": [
+        1408,
+        336
+      ]
+    },
+    {
+      "parameters": {
+        "description": "Returns the GreenVenture Dubai/UAE fact sheet: DEWA electricity tariff, water tariff, waste disposal fee and emission factors for grid electricity, water and landfill waste, each with unit, source and verification status. Input: a topic such as electricity, water, waste, carbon, or all.",
+        "jsCode": "const FACTS = {\n  region: 'Dubai, UAE',\n  electricity_aed_per_kwh: { value: 0.44, unit: 'AED/kWh', source: 'DEWA electricity tariff incl. fuel surcharge, figure supplied by the GreenVenture team', status: 'provided' },\n  water_aed_per_m3: { value: 10.12, unit: 'AED/m3', source: 'DEWA commercial water about 4.6 fils per imperial gallon, converted to m3', status: 'indicative - verify with DEWA' },\n  waste_disposal_aed_per_kg: { value: 0.09, unit: 'AED/kg', source: 'Landfill gate fee of about AED 90 per tonne', status: 'indicative - verify with Dubai Municipality' },\n  grid_kg_co2e_per_kwh: { value: 0.4, unit: 'kg CO2e/kWh', source: 'UAE grid average', status: 'indicative - verify with the DEWA sustainability report' },\n  water_kg_co2e_per_m3: { value: 1.5, unit: 'kg CO2e/m3', source: 'Desalinated water supply, energy based estimate', status: 'indicative - verify' },\n  landfill_waste_kg_co2e_per_kg: { value: 0.5, unit: 'kg CO2e/kg', source: 'Mixed commercial waste sent to landfill', status: 'indicative - verify' }\n};\n\nconst q = String(query === undefined || query === null ? '' : query).toLowerCase();\nconst groups = { electricity: ['electricity_aed_per_kwh', 'grid_kg_co2e_per_kwh'], energy: ['electricity_aed_per_kwh', 'grid_kg_co2e_per_kwh'], water: ['water_aed_per_m3', 'water_kg_co2e_per_m3'], waste: ['waste_disposal_aed_per_kg', 'landfill_waste_kg_co2e_per_kg'], carbon: ['grid_kg_co2e_per_kwh', 'water_kg_co2e_per_m3', 'landfill_waste_kg_co2e_per_kg'], co2: ['grid_kg_co2e_per_kwh', 'water_kg_co2e_per_m3', 'landfill_waste_kg_co2e_per_kg'], emission: ['grid_kg_co2e_per_kwh', 'water_kg_co2e_per_m3', 'landfill_waste_kg_co2e_per_kg'] };\nlet keys = [];\nObject.keys(groups).forEach((g) => { if (q.indexOf(g) >= 0) keys = keys.concat(groups[g]); });\nif (!keys.length) keys = Object.keys(FACTS).filter((k) => k !== 'region');\nconst facts = {};\nkeys.forEach((k) => { facts[k] = FACTS[k]; });\nreturn JSON.stringify({ region: FACTS.region, facts, note: 'Values with status indicative are estimates. Label them as fact-sheet estimates.' });\n"
+      },
+      "id": "b85607bb-02bd-432b-94e1-baf781f5aaca",
+      "name": "lookup_uae_factsheet",
+      "type": "@n8n/n8n-nodes-langchain.toolCode",
+      "typeVersion": 1.3,
+      "position": [
+        1536,
+        336
+      ]
+    },
+    {
+      "parameters": {
+        "description": "Evaluates an arithmetic expression exactly. Input: one expression using numbers, + - * / ^ and parentheses, for example (12.5-4.2)*900. Use it for every calculation. Returns the expression and its result.",
+        "jsCode": "\nconst src = String(query === undefined || query === null ? '' : query).split(',').join('').trim();\nif (!src) return 'Error: empty expression. Send something like (12.5-4.2)*900';\nif (src.length > 500) return 'Error: expression too long';\nlet pos = 0;\nfunction peek() { while (src[pos] === ' ') pos++; return src[pos]; }\nfunction parseNumber() {\n  peek();\n  const start = pos;\n  while (pos < src.length && ((src[pos] >= '0' && src[pos] <= '9') || src[pos] === '.')) pos++;\n  if (start === pos) throw new Error('unexpected character \"' + (src[pos] || 'end') + '\" at position ' + pos);\n  const n = Number(src.slice(start, pos));\n  if (!Number.isFinite(n)) throw new Error('invalid number ' + src.slice(start, pos));\n  return n;\n}\nfunction parseUnary() {\n  const c = peek();\n  if (c === '-') { pos++; return -parseUnary(); }\n  if (c === '+') { pos++; return parseUnary(); }\n  if (c === '(') {\n    pos++;\n    const v = parseExpr();\n    if (peek() !== ')') throw new Error('missing closing parenthesis');\n    pos++;\n    return v;\n  }\n  return parseNumber();\n}\nfunction parsePower() {\n  const base = parseUnary();\n  if (peek() === '^') { pos++; return Math.pow(base, parsePower()); }\n  return base;\n}\nfunction parseTerm() {\n  let v = parsePower();\n  for (;;) {\n    const c = peek();\n    if (c === '*') { pos++; v = v * parsePower(); }\n    else if (c === '/') { pos++; const d = parsePower(); if (d === 0) throw new Error('division by zero'); v = v / d; }\n    else return v;\n  }\n}\nfunction parseExpr() {\n  let v = parseTerm();\n  for (;;) {\n    const c = peek();\n    if (c === '+') { pos++; v = v + parseTerm(); }\n    else if (c === '-') { pos++; v = v - parseTerm(); }\n    else return v;\n  }\n}\ntry {\n  const result = parseExpr();\n  if (peek() !== undefined) throw new Error('unexpected character \"' + src[pos] + '\" at position ' + pos);\n  if (!Number.isFinite(result)) return 'Error: result is not a finite number';\n  return src + ' = ' + String(Math.round(result * 1000000) / 1000000);\n} catch (e) {\n  return 'Error: ' + e.message;\n}\n"
+      },
+      "id": "d2dbff8c-b23e-4b45-991b-b9eb2768215a",
+      "name": "calculator",
+      "type": "@n8n/n8n-nodes-langchain.toolCode",
+      "typeVersion": 1.3,
+      "position": [
+        1408,
+        -64
+      ]
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Search the GreenVenture fact sheet of verified figures (costs, tariffs, emission factors) by one keyword. Matches the topic or metric columns. Each row has value, unit, region, year, source_name and source_url.",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "uspZAIcv9QbABGnP",
+          "cachedResultName": "greenventure_fact_sheet"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "topic",
+              "condition": "ilike",
+              "keyValue": "={{ '%' + $fromAI('keyword', 'One short keyword such as electricity, landfill, water, rent or packaging', 'string') + '%' }}"
+            },
+            {
+              "keyName": "metric",
+              "condition": "ilike",
+              "keyValue": "={{ '%' + $fromAI('keyword', 'One short keyword such as electricity, landfill, water, rent or packaging', 'string') + '%' }}"
+            }
+          ]
+        },
+        "limit": 25
+      },
+      "id": "d7fe9415-6ca6-42f5-9109-f9eb587f7a2f",
+      "name": "fact_sheet_lookup",
+      "type": "n8n-nodes-base.dataTableTool",
+      "typeVersion": 1.1,
+      "position": [
+        1536,
+        -64
+      ]
+    },
+    {
+      "parameters": {
+        "toolDescription": "Tavily web search. Use when the fact sheet has no relevant figure, e.g. local prices, tariffs, regulations or emission factors. Returns result titles, URLs and snippets. Cite the title and URL of any page you use.",
+        "method": "POST",
+        "url": "https://api.tavily.com/search",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpTemplatedCustomAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ query: $fromAI('query', 'Specific web search query, include the location and year when relevant', 'string'), max_results: 5, search_depth: 'basic', include_answer: false }) }}",
+        "options": {
+          "timeout": 20000
+        },
+        "optimizeResponse": true,
+        "dataField": "results",
+        "fieldsToInclude": "selected",
+        "fields": "title,url,content"
+      },
+      "id": "4f792b70-7e0a-4871-9458-ddea6599c87f",
+      "name": "web_search",
+      "type": "n8n-nodes-base.httpRequestTool",
+      "typeVersion": 4.5,
+      "position": [
+        1664,
+        -64
+      ],
+      "credentials": {
+        "httpTemplatedCustomAuth": {
+          "id": "T73nfoplEcz5Pav4",
+          "name": "ElevenLabs API (Mohammad R)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\"type\":\"object\",\"properties\":{\"stage\":{\"type\":\"string\",\"enum\":[\"asking\",\"model\"]},\"spoken_reply\":{\"type\":\"string\",\"description\":\"Plain sentences for text-to-speech. No markdown, bullets, tables or URLs.\"},\"questions\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"kpis\":{\"type\":\"object\",\"properties\":{\"assumptions\":{\"type\":\"object\",\"properties\":{\"currency\":{\"type\":\"string\"},\"business_summary\":{\"type\":\"string\"},\"location\":{\"type\":\"string\"},\"scenarios\":{\"type\":\"object\",\"properties\":{\"low\":{\"type\":\"object\",\"description\":\"Monthly raw inputs only. No computed results.\",\"properties\":{\"price_per_unit\":{\"type\":\"number\"},\"units_per_month\":{\"type\":\"number\"},\"variable_cost_per_unit\":{\"type\":\"number\"},\"fixed_costs_per_month\":{\"type\":\"number\",\"description\":\"Rent, salaries etc. Excludes electricity, water and waste disposal\"},\"startup_capex\":{\"type\":\"number\"},\"energy_kwh_per_month\":{\"type\":\"number\"},\"water_m3_per_month\":{\"type\":\"number\"},\"waste_kg_per_month\":{\"type\":\"number\"},\"waste_diversion_share\":{\"type\":\"number\",\"description\":\"Fraction 0-1 recycled or composted\"}}},\"likely\":{\"type\":\"object\",\"description\":\"Monthly raw inputs only. No computed results.\",\"properties\":{\"price_per_unit\":{\"type\":\"number\"},\"units_per_month\":{\"type\":\"number\"},\"variable_cost_per_unit\":{\"type\":\"number\"},\"fixed_costs_per_month\":{\"type\":\"number\",\"description\":\"Rent, salaries etc. Excludes electricity, water and waste disposal\"},\"startup_capex\":{\"type\":\"number\"},\"energy_kwh_per_month\":{\"type\":\"number\"},\"water_m3_per_month\":{\"type\":\"number\"},\"waste_kg_per_month\":{\"type\":\"number\"},\"waste_diversion_share\":{\"type\":\"number\",\"description\":\"Fraction 0-1 recycled or composted\"}}},\"high\":{\"type\":\"object\",\"description\":\"Monthly raw inputs only. No computed results.\",\"properties\":{\"price_per_unit\":{\"type\":\"number\"},\"units_per_month\":{\"type\":\"number\"},\"variable_cost_per_unit\":{\"type\":\"number\"},\"fixed_costs_per_month\":{\"type\":\"number\",\"description\":\"Rent, salaries etc. Excludes electricity, water and waste disposal\"},\"startup_capex\":{\"type\":\"number\"},\"energy_kwh_per_month\":{\"type\":\"number\"},\"water_m3_per_month\":{\"type\":\"number\"},\"waste_kg_per_month\":{\"type\":\"number\"},\"waste_diversion_share\":{\"type\":\"number\",\"description\":\"Fraction 0-1 recycled or composted\"}}}}},\"green_upgrade\":{\"type\":\"object\",\"properties\":{\"description\":{\"type\":\"string\"},\"trade_offs\":{\"type\":\"string\"},\"inputs\":{\"type\":\"object\",\"description\":\"Monthly raw inputs only. No computed results.\",\"properties\":{\"price_per_unit\":{\"type\":\"number\"},\"units_per_month\":{\"type\":\"number\"},\"variable_cost_per_unit\":{\"type\":\"number\"},\"fixed_costs_per_month\":{\"type\":\"number\",\"description\":\"Rent, salaries etc. Excludes electricity, water and waste disposal\"},\"startup_capex\":{\"type\":\"number\"},\"energy_kwh_per_month\":{\"type\":\"number\"},\"water_m3_per_month\":{\"type\":\"number\"},\"waste_kg_per_month\":{\"type\":\"number\"},\"waste_diversion_share\":{\"type\":\"number\",\"description\":\"Fraction 0-1 recycled or composted\"}}}}},\"items\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"},\"value\":{\"type\":\"string\"},\"unit\":{\"type\":\"string\"},\"label\":{\"type\":\"string\",\"enum\":[\"user-provided\",\"fact-sheet\",\"web-source\",\"assumption\"]},\"source\":{\"type\":\"string\"}},\"required\":[\"name\",\"value\",\"label\"]}}}},\"financial\":{\"type\":\"object\",\"description\":\"Copy from calculate_greenventure_metrics output\"},\"environmental\":{\"type\":\"object\",\"description\":\"Copy from calculate_greenventure_metrics output\"},\"green_upgrade_delta\":{\"type\":\"object\",\"description\":\"Copy from calculate_greenventure_metrics output\"}}}},\"required\":[\"stage\",\"spoken_reply\"]}"
+      },
+      "id": "0df11803-44c7-4c89-8aab-076a65d8fcd5",
+      "name": "Structured Response",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        1792,
+        336
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const FACTS = {\n  region: 'Dubai, UAE',\n  electricity_aed_per_kwh: { value: 0.44, unit: 'AED/kWh', source: 'DEWA electricity tariff incl. fuel surcharge, figure supplied by the GreenVenture team', status: 'provided' },\n  water_aed_per_m3: { value: 10.12, unit: 'AED/m3', source: 'DEWA commercial water about 4.6 fils per imperial gallon, converted to m3', status: 'indicative - verify with DEWA' },\n  waste_disposal_aed_per_kg: { value: 0.09, unit: 'AED/kg', source: 'Landfill gate fee of about AED 90 per tonne', status: 'indicative - verify with Dubai Municipality' },\n  grid_kg_co2e_per_kwh: { value: 0.4, unit: 'kg CO2e/kWh', source: 'UAE grid average', status: 'indicative - verify with the DEWA sustainability report' },\n  water_kg_co2e_per_m3: { value: 1.5, unit: 'kg CO2e/m3', source: 'Desalinated water supply, energy based estimate', status: 'indicative - verify' },\n  landfill_waste_kg_co2e_per_kg: { value: 0.5, unit: 'kg CO2e/kg', source: 'Mixed commercial waste sent to landfill', status: 'indicative - verify' }\n};\n\nfunction gvNum(v) { const n = Number(v); return v !== null && v !== undefined && v !== '' && Number.isFinite(n) ? n : 0; }\nfunction gvRound(v, d) { if (v === null || v === undefined || !Number.isFinite(v)) return null; const f = Math.pow(10, d === undefined ? 2 : d); return Math.round(v * f) / f; }\nfunction gvScenario(s, ef, t) {\n  s = s || {};\n  const price = gvNum(s.price_per_unit), units = Math.max(gvNum(s.units_per_month), 0), varc = gvNum(s.variable_cost_per_unit), fixed = gvNum(s.fixed_costs_per_month);\n  const capex = gvNum(s.startup_capex !== undefined ? s.startup_capex : s.startup_cost);\n  const kwh = Math.max(gvNum(s.energy_kwh_per_month), 0), water = Math.max(gvNum(s.water_m3_per_month), 0), waste = Math.max(gvNum(s.waste_kg_per_month), 0);\n  let share = gvNum(s.waste_diversion_share !== undefined ? s.waste_diversion_share : s.recycled_or_composted_share);\n  if (share > 1 && share <= 100) share = share / 100;\n  share = Math.min(Math.max(share, 0), 1);\n  const landfill = waste * (1 - share);\n  const utilities = kwh * t.elec + water * t.water + landfill * t.waste;\n  const revenue = price * units, variable = varc * units, profit = revenue - variable - fixed - utilities;\n  const co2 = { energy: kwh * ef.grid, water: water * ef.water, waste: landfill * ef.landfill };\n  co2.total = co2.energy + co2.water + co2.waste;\n  return { capex, revenue, variable, fixed, utilities, profit, payback: profit > 0 ? capex / profit : null, kwh, water, waste, landfill, diversion: waste > 0 ? share * 100 : null, co2 };\n}\nfunction gvCalculate(input, F) {\n  input = input || {};\n  const e = input.emission_factors || {};\n  const pick = (v, d) => (v !== undefined && v !== null && v !== '' ? gvNum(v) : d);\n  const ef = { grid: pick(e.grid_kg_co2e_per_kwh, F.grid_kg_co2e_per_kwh.value), water: pick(e.water_kg_co2e_per_m3, F.water_kg_co2e_per_m3.value), landfill: pick(e.landfill_waste_kg_co2e_per_kg, F.landfill_waste_kg_co2e_per_kg.value) };\n  const t = { elec: F.electricity_aed_per_kwh.value, water: F.water_aed_per_m3.value, waste: F.waste_disposal_aed_per_kg.value };\n  const sc = input.scenarios || {};\n  const warnings = [];\n  ['low', 'likely', 'high'].forEach((k) => { if (!sc[k]) warnings.push('Scenario ' + k + ' missing, treated as zeros.'); });\n  const L = gvScenario(sc.low, ef, t), M = gvScenario(sc.likely, ef, t), H = gvScenario(sc.high, ef, t);\n  const g = input.green_upgrade || null;\n  const G = g ? gvScenario(g.inputs || g, ef, t) : null;\n  const r = gvRound;\n  const trio = (fn, d) => ({ low: r(fn(L), d), likely: r(fn(M), d), high: r(fn(H), d) });\n  return {\n    financial: {\n      currency: input.currency || 'AED',\n      startup_capex: trio((x) => x.capex),\n      monthly_revenue: trio((x) => x.revenue),\n      monthly_utility_cost: trio((x) => x.utilities),\n      monthly_profit: trio((x) => x.profit),\n      payback_months: trio((x) => x.payback, 1)\n    },\n    environmental: {\n      basis: 'likely scenario, per month',\n      energy_kwh: r(M.kwh, 1), water_m3: r(M.water, 1), waste_kg: r(M.waste, 1), landfill_waste_kg: r(M.landfill, 1),\n      waste_diversion_pct: r(M.diversion, 1),\n      co2e_kg: { energy: r(M.co2.energy, 1), water: r(M.co2.water, 1), waste: r(M.co2.waste, 1), total: r(M.co2.total, 1) }\n    },\n    green_upgrade_delta: G ? {\n      description: g.description || '', trade_offs: g.trade_offs || '',\n      extra_capex: r(G.capex - M.capex), monthly_profit_change: r(G.profit - M.profit),\n      co2e_kg_change: r(G.co2.total - M.co2.total, 1), energy_kwh_change: r(G.kwh - M.kwh, 1), water_m3_change: r(G.water - M.water, 1),\n      waste_diversion_pct_change: r((G.diversion || 0) - (M.diversion || 0), 1),\n      green_payback_months: r(G.payback, 1), still_profitable: G.profit > 0\n    } : null,\n    factors_used: { grid_kg_co2e_per_kwh: ef.grid, water_kg_co2e_per_m3: ef.water, landfill_waste_kg_co2e_per_kg: ef.landfill, electricity_aed_per_kwh: t.elec, water_aed_per_m3: t.water, waste_disposal_aed_per_kg: t.waste },\n    warnings\n  };\n}\n\nconst inItem = ($input.first() && $input.first().json) || {};\nconst norm = $('Normalize Input').first().json;\nconst sessionId = norm.sessionId;\nconst notices = [];\nlet raw = inItem.output;\nif (raw === undefined && inItem.error) {\n  const msg = String((inItem.error && inItem.error.message) || inItem.error);\n  const low = msg.toLowerCase();\n  const busy = low.indexOf('429') >= 0 || low.indexOf('rate') >= 0 || low.indexOf('quota') >= 0 || low.indexOf('overloaded') >= 0;\n  raw = { stage: 'error', spoken_reply: busy ? 'The AI service is busy right now. Please wait a few seconds and ask again.' : 'Something went wrong while I prepared your answer. Please ask again.' };\n  notices.push('Adviser error: ' + msg.slice(0, 300));\n}\nif (typeof raw === 'string') {\n  try { raw = JSON.parse(raw); } catch (e) { raw = { stage: 'asking', spoken_reply: String(inItem.output) }; }\n}\nif (!raw || typeof raw !== 'object') raw = {};\nfunction clean(t) {\n  const bad = '*#_>|~' + String.fromCharCode(96);\n  const ws = [String.fromCharCode(10), String.fromCharCode(13), String.fromCharCode(9)];\n  let o = '';\n  for (const ch of String(t || '')) {\n    if (bad.indexOf(ch) >= 0) continue;\n    o += ws.indexOf(ch) >= 0 ? ' ' : ch;\n  }\n  return o.split(' ').filter(Boolean).join(' ').slice(0, 1500);\n}\nlet spoken = clean(raw.spoken_reply || raw.reply || '');\nconst questions = Array.isArray(raw.questions) ? raw.questions.map(String) : [];\nif (!spoken && questions.length) spoken = clean(questions.join(' '));\nif (!spoken) spoken = 'Could you tell me a little more about your business idea, your budget and your location?';\n\nlet kpis = raw.kpis && typeof raw.kpis === 'object' ? raw.kpis : null;\nif (kpis) {\n  const a = kpis.assumptions || {};\n  if (a.scenarios && typeof a.scenarios === 'object') {\n    const c = gvCalculate(a, FACTS);\n    kpis = { assumptions: a, financial: c.financial, environmental: c.environmental, green_upgrade_delta: c.green_upgrade_delta, factors_used: c.factors_used, warnings: c.warnings, computed_in_code: true };\n  } else {\n    notices.push('The adviser returned KPIs without scenario inputs, so they were not recomputed in code.');\n    kpis.computed_in_code = false;\n  }\n  kpis.session_id = sessionId;\n  kpis.updated_at = new Date().toISOString();\n  try {\n    const store = $getWorkflowStaticData('global');\n    store.kpis_by_session = store.kpis_by_session || {};\n    store.kpis_by_session[sessionId] = kpis;\n    store.latest = kpis;\n    const ids = Object.keys(store.kpis_by_session);\n    if (ids.length > 200) {\n      ids.sort((x, y) => String(store.kpis_by_session[x].updated_at).localeCompare(String(store.kpis_by_session[y].updated_at)));\n      ids.slice(0, ids.length - 200).forEach((id) => { delete store.kpis_by_session[id]; });\n    }\n  } catch (e) {\n    notices.push('Could not save KPIs for the dashboard: ' + e.message);\n  }\n}\n\nreturn [{ json: { sessionId, stage: raw.stage || 'asking', transcript: norm.transcript || '', spoken_reply: spoken, speech: spoken, questions, kpis, notices } }];\n"
+      },
+      "id": "7b2666af-1178-438e-8f65-8938d18366cf",
+      "name": "Finalize KPIs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2320,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "c1",
+              "name": "speech",
+              "type": "string",
+              "value": "={{ String($json.speech || $json.reply || '').trim().slice(0, 1500) }}"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "ff7afe93-fe7f-49ac-93db-947c2cb5785e",
+      "name": "Collect Reply",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1744,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.elevenlabs.io/v1/text-to-speech/JBFqnCBsd6RMkjVDRZzb",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpTemplatedCustomAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "output_format",
+              "value": "mp3_44100_64"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: $json.speech, model_id: 'eleven_multilingual_v2' }) }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "id": "8c11872b-d4d8-4e9f-b4c0-1c3a8e6e6527",
+      "name": "Speak Reply",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1968,
+        288
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "httpTemplatedCustomAuth": {
+          "id": "T73nfoplEcz5Pav4",
+          "name": "ElevenLabs API (Mohammad R)"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ JSON.stringify({ spoken_reply: $('Collect Reply').item.json.spoken_reply || $('Collect Reply').item.json.speech || '', kpis: $('Collect Reply').item.json.kpis || null, sessionId: $('Collect Reply').item.json.sessionId || null, stage: $('Collect Reply').item.json.stage || null, transcript: $('Collect Reply').item.json.transcript || '', questions: $('Collect Reply').item.json.questions || [], notices: $('Collect Reply').item.json.notices || [], audio: $json.audio_base64 || null, audio_mime: $json.audio_base64 ? 'audio/mpeg' : null, audio_error: $json.audio_base64 ? null : 'Voice reply unavailable right now. The text answer is complete.' }) }}",
+        "options": {}
+      },
+      "id": "df7f3f79-dfb3-4f60-93f4-edeafa07b6cd",
+      "name": "Build Response",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2416,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Access-Control-Allow-Origin",
+                "value": "*"
+              },
+              {
+                "name": "Access-Control-Allow-Headers",
+                "value": "Content-Type"
+              },
+              {
+                "name": "Cache-Control",
+                "value": "no-store"
+              }
+            ]
+          }
+        }
+      },
+      "id": "b3a72f37-aed0-42c6-8e55-0a972b246710",
+      "name": "Return JSON",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        2640,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "binaryToPropery",
+        "destinationKey": "audio_base64",
+        "options": {}
+      },
+      "id": "ca0b552b-c838-4ccf-b8e1-d68027476a43",
+      "name": "Encode Audio",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.2,
+      "position": [
+        2192,
+        208
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "u1",
+              "name": "sessionId",
+              "type": "string",
+              "value": "={{ $json.sessionId }}"
+            },
+            {
+              "id": "u2",
+              "name": "stage",
+              "type": "string",
+              "value": "clarify"
+            },
+            {
+              "id": "u3",
+              "name": "transcript",
+              "type": "string",
+              "value": "={{ $json.transcript }}"
+            },
+            {
+              "id": "u4",
+              "name": "reply",
+              "type": "string",
+              "value": "={{ $json.stt_failed ? \"Sorry, I could not make out that recording. Please try again somewhere quieter, or type your question below.\" : \"I did not catch a question there. Tell me about the business you want to start, your budget, and where you plan to operate.\" }}"
+            },
+            {
+              "id": "u5",
+              "name": "speech",
+              "type": "string",
+              "value": "={{ $json.stt_failed ? \"Sorry, I could not make out that recording. Please try again, or type your question.\" : \"I did not catch a question there. Tell me about the business you want to start, your budget, and where you plan to operate.\" }}"
+            },
+            {
+              "id": "u6",
+              "name": "notices",
+              "type": "array",
+              "value": "={{ $json.stt_error ? [\"Speech-to-text problem: \" + $json.stt_error] : [] }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "5d5c6c33-09e8-484b-b97e-1c565f21dfaa",
+      "name": "Ask To Repeat",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1264,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "path": "greenventure",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "e1f003b1-3cfb-43c4-89a7-814d2dcf263c",
+      "name": "Open Voice Page",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        352,
+        400
+      ],
+      "webhookId": "bab069d5-9c86-44f8-a2f5-c2b777ab9383"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.query.download }}",
+              "rightValue": "1",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "5b1e7c2a-9d4f-4e1b-8a3c-2f6d7e9a1b01",
+      "name": "Wants Download?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        624,
+        624
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>GreenVenture - Voice Sustainability Adviser</title>\n<style>\nbody{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:0;background:#f3f7f4;color:#1d2b22}\nheader{background:#1f6b45;color:#fff;padding:16px 20px}\nheader h1{margin:0;font-size:22px}header p{margin:4px 0 0;font-size:13px;opacity:.85}\nmain{max-width:860px;margin:0 auto;padding:16px}\n#log{background:#fff;border-radius:10px;padding:12px;min-height:240px;max-height:55vh;overflow:auto;box-shadow:0 1px 3px rgba(0,0,0,.08)}\n.msg{margin:8px 0;padding:10px 12px;border-radius:8px;white-space:pre-wrap;line-height:1.45}\n.user{background:#e3efe7;margin-left:15%}.bot{background:#f7f7f2;margin-right:5%}.err{background:#fde8e8}\n.controls{display:flex;gap:8px;margin-top:12px;align-items:center}\n#mic{width:64px;height:64px;border-radius:50%;border:none;background:#1f6b45;color:#fff;font-size:14px;cursor:pointer;flex:none}\n#mic.rec{background:#c0392b;animation:p 1s infinite}@keyframes p{50%{opacity:.6}}\n#text{flex:1;padding:12px;border:1px solid #c7d6cc;border-radius:8px;font-size:15px}\n#send{padding:12px 16px;border:none;border-radius:8px;background:#2f8a5c;color:#fff;cursor:pointer}\n#status{font-size:13px;color:#56695c;margin-top:6px;min-height:18px}\naudio{width:100%;margin-top:8px}\ndetails{background:#fff;border-radius:10px;margin-top:12px;padding:10px 14px;box-shadow:0 1px 3px rgba(0,0,0,.08)}\nsummary{cursor:pointer;font-weight:600}\ntable{border-collapse:collapse;width:100%;font-size:13px;margin:6px 0}\ntd,th{border:1px solid #dde5df;padding:4px 6px;text-align:left;vertical-align:top}\nth{background:#eef4f0}h3{font-size:15px;margin:14px 0 4px}\n.ok{color:#1f6b45}.bad{color:#c0392b}.tag{font-size:11px;padding:1px 6px;border-radius:8px;background:#eef4f0}\n</style>\n</head>\n<body>\n<p style=\"font-size:13px;margin:8px 16px;\">Voice not working? <a href=\"https://mohammadrehanh.app.n8n.cloud/webhook/greenventure?download=1\" target=\"_blank\" rel=\"noopener\">Download this page</a> as greenventure.html, open it in Chrome, and allow the microphone.</p>\n<header><h1>GreenVenture</h1><p>Voice AI business and sustainability adviser - AI Tech Fest 2026, Beyond Waste</p></header>\n<main>\n<div id=\"log\"><div class=\"msg bot\">Hello, I am GreenVenture. Tell me about the business you want to start, by voice or text, and I will help you plan it profitably and sustainably.</div></div>\n<audio id=\"player\" controls></audio>\n<div class=\"controls\">\n<button id=\"mic\" title=\"Hold a conversation by voice\">Speak</button>\n<input id=\"text\" placeholder=\"Or type your question here\" autocomplete=\"off\">\n<button id=\"send\">Send</button>\n</div>\n<div id=\"status\"></div>\n<details id=\"how\" open><summary>KPI scorecard</summary><div id=\"howBody\"><p>Ask a question to see the plan, sources, assumptions and calculations.</p></div></details>\n</main>\n<script>\nvar ENDPOINT = 'https://mohammadrehanh.app.n8n.cloud/webhook/greenventure';\nvar sessionId = null;\ntry { sessionId = window.localStorage.getItem('gv_session'); } catch (e) { sessionId = null; }\nif (!sessionId) { sessionId = 'gv-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8); try { window.localStorage.setItem('gv_session', sessionId); } catch (e) {} }\nvar log = document.getElementById('log'), statusEl = document.getElementById('status'), player = document.getElementById('player');\nvar mic = document.getElementById('mic'), textEl = document.getElementById('text'), sendBtn = document.getElementById('send');\nvar recorder = null, chunks = [], busy = false;\n\nfunction esc(s) { return String(s === null || s === undefined ? '' : s).replace(/[&<>\"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' }[c]; }); }\nfunction add(cls, text) { var d = document.createElement('div'); d.className = 'msg ' + cls; d.textContent = text; log.appendChild(d); log.scrollTop = log.scrollHeight; return d; }\nfunction setBusy(b, msg) { busy = b; sendBtn.disabled = b; mic.disabled = b && !recorder; statusEl.textContent = msg || ''; }\n\nasync function send(form, label) {\n  if (busy) return;\n  setBusy(true, 'Thinking... this can take up to a minute while I check facts and run the numbers.');\n  var pending = label ? add('user', label) : null;\n  try {\n    var ctrl = new AbortController(); var t = setTimeout(function () { ctrl.abort(); }, 150000);\n    var res = await fetch(ENDPOINT, { method: 'POST', body: form, signal: ctrl.signal });\n    clearTimeout(t);\n    var raw = await res.text(); var data;\n    try { data = JSON.parse(raw); } catch (e) { throw new Error('The server returned an unexpected response (HTTP ' + res.status + ').'); }\n    if (!res.ok) throw new Error((data && data.message) || ('HTTP ' + res.status));\n    if (data.transcript) { if (pending) pending.textContent = 'You said: ' + data.transcript; else add('user', 'You said: ' + data.transcript); }\n    add('bot', data.spoken_reply || data.reply || 'No reply text was returned.');\n    if (data.questions && data.questions.length && data.stage !== 'model') add('bot', data.questions.map(function (q, i) { return (i + 1) + '. ' + q; }).join('\\n'));\n    if (data.audio) { player.src = 'data:' + (data.audio_mime || 'audio/mpeg') + ';base64,' + data.audio; player.play().catch(function () {}); }\n    renderHow(data);\n    var notes = [].concat(data.notices || []); if (data.audio_error) notes.push(data.audio_error);\n    setBusy(false, notes.join(' | '));\n  } catch (e) {\n    add('err', 'Sorry, something went wrong: ' + (e.name === 'AbortError' ? 'the request timed out.' : e.message) + ' Please try again.');\n    setBusy(false, '');\n  }\n}\n\nfunction sendText() {\n  var v = textEl.value.trim(); if (!v) return;\n  textEl.value = '';\n  var f = new FormData(); f.append('sessionId', sessionId); f.append('text', v);\n  send(f, v);\n}\nsendBtn.onclick = sendText;\ntextEl.addEventListener('keydown', function (e) { if (e.key === 'Enter') sendText(); });\n\nmic.onclick = async function () {\n  if (recorder) { recorder.stop(); return; }\n  if (!navigator.mediaDevices || !window.MediaRecorder) { statusEl.textContent = 'Voice recording is not supported in this browser. Please type instead.'; return; }\n  try {\n    var stream = await navigator.mediaDevices.getUserMedia({ audio: true });\n    chunks = []; recorder = new MediaRecorder(stream);\n    recorder.ondataavailable = function (e) { if (e.data.size) chunks.push(e.data); };\n    recorder.onstop = function () {\n      stream.getTracks().forEach(function (t) { t.stop(); });\n      mic.classList.remove('rec'); mic.textContent = 'Speak';\n      var type = recorder.mimeType || 'audio/webm'; recorder = null;\n      var blob = new Blob(chunks, { type: type });\n      if (blob.size < 1500) { statusEl.textContent = 'That recording was too short. Please try again.'; return; }\n      var ext = type.indexOf('mp4') >= 0 ? 'm4a' : (type.indexOf('ogg') >= 0 ? 'ogg' : 'webm');\n      var f = new FormData(); f.append('sessionId', sessionId); f.append('audio', blob, 'speech.' + ext);\n      send(f, 'Voice message...');\n    };\n    recorder.start(); mic.classList.add('rec'); mic.textContent = 'Stop'; statusEl.textContent = 'Listening... press Stop when you are done.';\n  } catch (e) { recorder = null; statusEl.textContent = 'Microphone unavailable (' + e.message + '). Please type instead, or download this page and open it in Chrome to use your microphone.'; }\n};\n\nfunction table(rows, cols) {\n  if (!rows || !rows.length) return '<p>None.</p>';\n  return '<table><tr>' + cols.map(function (c) { return '<th>' + esc(c[1]) + '</th>'; }).join('') + '</tr>' + rows.map(function (r) {\n    return '<tr>' + cols.map(function (c) { var v = r[c[0]]; if (c[0] === 'url' && v) return '<td><a href=\"' + esc(v) + '\" target=\"_blank\" rel=\"noopener noreferrer\">' + esc(v) + '</a></td>'; return '<td>' + esc(typeof v === 'object' && v !== null ? JSON.stringify(v) : v) + '</td>'; }).join('') + '</tr>';\n  }).join('') + '</table>';\n}\nfunction row(l, v) { return '<tr><th>' + esc(l) + '</th><td>' + esc(v === null || v === undefined ? 'n/a' : v) + '</td></tr>'; }\nfunction trio(o) { o = o || {}; return [o.low, o.likely, o.high].map(function (v) { return v === null || v === undefined ? 'n/a' : v; }).join(' / '); }\nfunction renderHow(d) {\n  var k = d.kpis;\n  var h = '<p><a href=\"https://mohammadrehanh.app.n8n.cloud/webhook/greenventure-dashboard\" target=\"_blank\" rel=\"noopener\">Open the live KPI dashboard</a></p>';\n  if (!k) { h += '<p>No figures yet. Share your budget, location and customers to get a scorecard.</p>'; document.getElementById('howBody').innerHTML = h; return; }\n  var f = k.financial || {}, e = k.environmental || {}, g = k.green_upgrade_delta, a = k.assumptions || {};\n  h += '<h3>Financial (' + esc(f.currency || '') + ', low / likely / high)</h3><table>' + row('Startup CAPEX', trio(f.startup_capex)) + row('Monthly profit', trio(f.monthly_profit)) + row('Payback months', trio(f.payback_months)) + '</table>';\n  h += '<h3>Environmental (likely, per month)</h3><table>' + row('CO2e kg', e.co2e_kg ? e.co2e_kg.total : null) + row('Energy kWh', e.energy_kwh) + row('Water m3', e.water_m3) + row('Waste diversion %', e.waste_diversion_pct) + '</table>';\n  if (g) h += '<h3>Green upgrade vs likely</h3><p>' + esc(g.description || '') + '</p><table>' + row('Extra CAPEX', g.extra_capex) + row('Profit change per month', g.monthly_profit_change) + row('CO2e change kg per month', g.co2e_kg_change) + row('Water change m3', g.water_m3_change) + row('Diversion change (points)', g.waste_diversion_pct_change) + '</table>' + (g.trade_offs ? '<p><b>Trade-offs:</b> ' + esc(g.trade_offs) + '</p>' : '');\n  h += '<h3>Assumptions</h3>' + table(a.items, [['name', 'Item'], ['value', 'Value'], ['unit', 'Unit'], ['label', 'Label'], ['source', 'Source']]);\n  if (k.warnings && k.warnings.length) h += '<ul>' + k.warnings.map(function (w) { return '<li class=\"bad\">' + esc(w) + '</li>'; }).join('') + '</ul>';\n  document.getElementById('howBody').innerHTML = h;\n}\n</script>\n</body>\n</html>\n",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/html; charset=utf-8"
+              },
+              {
+                "name": "Content-Disposition",
+                "value": "attachment; filename=\"greenventure.html\""
+              }
+            ]
+          }
+        }
+      },
+      "id": "6c2f8d3b-0e5a-4f2c-9b4d-3a7e8f0b2c12",
+      "name": "Download Page",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        848,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>GreenVenture - Voice Sustainability Adviser</title>\n<style>\nbody{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:0;background:#f3f7f4;color:#1d2b22}\nheader{background:#1f6b45;color:#fff;padding:16px 20px}\nheader h1{margin:0;font-size:22px}header p{margin:4px 0 0;font-size:13px;opacity:.85}\nmain{max-width:860px;margin:0 auto;padding:16px}\n#log{background:#fff;border-radius:10px;padding:12px;min-height:240px;max-height:55vh;overflow:auto;box-shadow:0 1px 3px rgba(0,0,0,.08)}\n.msg{margin:8px 0;padding:10px 12px;border-radius:8px;white-space:pre-wrap;line-height:1.45}\n.user{background:#e3efe7;margin-left:15%}.bot{background:#f7f7f2;margin-right:5%}.err{background:#fde8e8}\n.controls{display:flex;gap:8px;margin-top:12px;align-items:center}\n#mic{width:64px;height:64px;border-radius:50%;border:none;background:#1f6b45;color:#fff;font-size:14px;cursor:pointer;flex:none}\n#mic.rec{background:#c0392b;animation:p 1s infinite}@keyframes p{50%{opacity:.6}}\n#text{flex:1;padding:12px;border:1px solid #c7d6cc;border-radius:8px;font-size:15px}\n#send{padding:12px 16px;border:none;border-radius:8px;background:#2f8a5c;color:#fff;cursor:pointer}\n#status{font-size:13px;color:#56695c;margin-top:6px;min-height:18px}\naudio{width:100%;margin-top:8px}\ndetails{background:#fff;border-radius:10px;margin-top:12px;padding:10px 14px;box-shadow:0 1px 3px rgba(0,0,0,.08)}\nsummary{cursor:pointer;font-weight:600}\ntable{border-collapse:collapse;width:100%;font-size:13px;margin:6px 0}\ntd,th{border:1px solid #dde5df;padding:4px 6px;text-align:left;vertical-align:top}\nth{background:#eef4f0}h3{font-size:15px;margin:14px 0 4px}\n.ok{color:#1f6b45}.bad{color:#c0392b}.tag{font-size:11px;padding:1px 6px;border-radius:8px;background:#eef4f0}\n</style>\n</head>\n<body>\n<p style=\"font-size:13px;margin:8px 16px;\">Voice not working? <a href=\"https://mohammadrehanh.app.n8n.cloud/webhook/greenventure?download=1\" target=\"_blank\" rel=\"noopener\">Download this page</a> as greenventure.html, open it in Chrome, and allow the microphone.</p>\n<header><h1>GreenVenture</h1><p>Voice AI business and sustainability adviser - AI Tech Fest 2026, Beyond Waste</p></header>\n<main>\n<div id=\"log\"><div class=\"msg bot\">Hello, I am GreenVenture. Tell me about the business you want to start, by voice or text, and I will help you plan it profitably and sustainably.</div></div>\n<audio id=\"player\" controls></audio>\n<div class=\"controls\">\n<button id=\"mic\" title=\"Hold a conversation by voice\">Speak</button>\n<input id=\"text\" placeholder=\"Or type your question here\" autocomplete=\"off\">\n<button id=\"send\">Send</button>\n</div>\n<div id=\"status\"></div>\n<details id=\"how\" open><summary>KPI scorecard</summary><div id=\"howBody\"><p>Ask a question to see the plan, sources, assumptions and calculations.</p></div></details>\n</main>\n<script>\nvar ENDPOINT = 'https://mohammadrehanh.app.n8n.cloud/webhook/greenventure';\nvar sessionId = null;\ntry { sessionId = window.localStorage.getItem('gv_session'); } catch (e) { sessionId = null; }\nif (!sessionId) { sessionId = 'gv-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8); try { window.localStorage.setItem('gv_session', sessionId); } catch (e) {} }\nvar log = document.getElementById('log'), statusEl = document.getElementById('status'), player = document.getElementById('player');\nvar mic = document.getElementById('mic'), textEl = document.getElementById('text'), sendBtn = document.getElementById('send');\nvar recorder = null, chunks = [], busy = false;\n\nfunction esc(s) { return String(s === null || s === undefined ? '' : s).replace(/[&<>\"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' }[c]; }); }\nfunction add(cls, text) { var d = document.createElement('div'); d.className = 'msg ' + cls; d.textContent = text; log.appendChild(d); log.scrollTop = log.scrollHeight; return d; }\nfunction setBusy(b, msg) { busy = b; sendBtn.disabled = b; mic.disabled = b && !recorder; statusEl.textContent = msg || ''; }\n\nasync function send(form, label) {\n  if (busy) return;\n  setBusy(true, 'Thinking... this can take up to a minute while I check facts and run the numbers.');\n  var pending = label ? add('user', label) : null;\n  try {\n    var ctrl = new AbortController(); var t = setTimeout(function () { ctrl.abort(); }, 150000);\n    var res = await fetch(ENDPOINT, { method: 'POST', body: form, signal: ctrl.signal });\n    clearTimeout(t);\n    var raw = await res.text(); var data;\n    try { data = JSON.parse(raw); } catch (e) { throw new Error('The server returned an unexpected response (HTTP ' + res.status + ').'); }\n    if (!res.ok) throw new Error((data && data.message) || ('HTTP ' + res.status));\n    if (data.transcript) { if (pending) pending.textContent = 'You said: ' + data.transcript; else add('user', 'You said: ' + data.transcript); }\n    add('bot', data.spoken_reply || data.reply || 'No reply text was returned.');\n    if (data.questions && data.questions.length && data.stage !== 'model') add('bot', data.questions.map(function (q, i) { return (i + 1) + '. ' + q; }).join('\\n'));\n    if (data.audio) { player.src = 'data:' + (data.audio_mime || 'audio/mpeg') + ';base64,' + data.audio; player.play().catch(function () {}); }\n    renderHow(data);\n    var notes = [].concat(data.notices || []); if (data.audio_error) notes.push(data.audio_error);\n    setBusy(false, notes.join(' | '));\n  } catch (e) {\n    add('err', 'Sorry, something went wrong: ' + (e.name === 'AbortError' ? 'the request timed out.' : e.message) + ' Please try again.');\n    setBusy(false, '');\n  }\n}\n\nfunction sendText() {\n  var v = textEl.value.trim(); if (!v) return;\n  textEl.value = '';\n  var f = new FormData(); f.append('sessionId', sessionId); f.append('text', v);\n  send(f, v);\n}\nsendBtn.onclick = sendText;\ntextEl.addEventListener('keydown', function (e) { if (e.key === 'Enter') sendText(); });\n\nmic.onclick = async function () {\n  if (recorder) { recorder.stop(); return; }\n  if (!navigator.mediaDevices || !window.MediaRecorder) { statusEl.textContent = 'Voice recording is not supported in this browser. Please type instead.'; return; }\n  try {\n    var stream = await navigator.mediaDevices.getUserMedia({ audio: true });\n    chunks = []; recorder = new MediaRecorder(stream);\n    recorder.ondataavailable = function (e) { if (e.data.size) chunks.push(e.data); };\n    recorder.onstop = function () {\n      stream.getTracks().forEach(function (t) { t.stop(); });\n      mic.classList.remove('rec'); mic.textContent = 'Speak';\n      var type = recorder.mimeType || 'audio/webm'; recorder = null;\n      var blob = new Blob(chunks, { type: type });\n      if (blob.size < 1500) { statusEl.textContent = 'That recording was too short. Please try again.'; return; }\n      var ext = type.indexOf('mp4') >= 0 ? 'm4a' : (type.indexOf('ogg') >= 0 ? 'ogg' : 'webm');\n      var f = new FormData(); f.append('sessionId', sessionId); f.append('audio', blob, 'speech.' + ext);\n      send(f, 'Voice message...');\n    };\n    recorder.start(); mic.classList.add('rec'); mic.textContent = 'Stop'; statusEl.textContent = 'Listening... press Stop when you are done.';\n  } catch (e) { recorder = null; statusEl.textContent = 'Microphone unavailable (' + e.message + '). Please type instead, or download this page and open it in Chrome to use your microphone.'; }\n};\n\nfunction table(rows, cols) {\n  if (!rows || !rows.length) return '<p>None.</p>';\n  return '<table><tr>' + cols.map(function (c) { return '<th>' + esc(c[1]) + '</th>'; }).join('') + '</tr>' + rows.map(function (r) {\n    return '<tr>' + cols.map(function (c) { var v = r[c[0]]; if (c[0] === 'url' && v) return '<td><a href=\"' + esc(v) + '\" target=\"_blank\" rel=\"noopener noreferrer\">' + esc(v) + '</a></td>'; return '<td>' + esc(typeof v === 'object' && v !== null ? JSON.stringify(v) : v) + '</td>'; }).join('') + '</tr>';\n  }).join('') + '</table>';\n}\nfunction row(l, v) { return '<tr><th>' + esc(l) + '</th><td>' + esc(v === null || v === undefined ? 'n/a' : v) + '</td></tr>'; }\nfunction trio(o) { o = o || {}; return [o.low, o.likely, o.high].map(function (v) { return v === null || v === undefined ? 'n/a' : v; }).join(' / '); }\nfunction renderHow(d) {\n  var k = d.kpis;\n  var h = '<p><a href=\"https://mohammadrehanh.app.n8n.cloud/webhook/greenventure-dashboard\" target=\"_blank\" rel=\"noopener\">Open the live KPI dashboard</a></p>';\n  if (!k) { h += '<p>No figures yet. Share your budget, location and customers to get a scorecard.</p>'; document.getElementById('howBody').innerHTML = h; return; }\n  var f = k.financial || {}, e = k.environmental || {}, g = k.green_upgrade_delta, a = k.assumptions || {};\n  h += '<h3>Financial (' + esc(f.currency || '') + ', low / likely / high)</h3><table>' + row('Startup CAPEX', trio(f.startup_capex)) + row('Monthly profit', trio(f.monthly_profit)) + row('Payback months', trio(f.payback_months)) + '</table>';\n  h += '<h3>Environmental (likely, per month)</h3><table>' + row('CO2e kg', e.co2e_kg ? e.co2e_kg.total : null) + row('Energy kWh', e.energy_kwh) + row('Water m3', e.water_m3) + row('Waste diversion %', e.waste_diversion_pct) + '</table>';\n  if (g) h += '<h3>Green upgrade vs likely</h3><p>' + esc(g.description || '') + '</p><table>' + row('Extra CAPEX', g.extra_capex) + row('Profit change per month', g.monthly_profit_change) + row('CO2e change kg per month', g.co2e_kg_change) + row('Water change m3', g.water_m3_change) + row('Diversion change (points)', g.waste_diversion_pct_change) + '</table>' + (g.trade_offs ? '<p><b>Trade-offs:</b> ' + esc(g.trade_offs) + '</p>' : '');\n  h += '<h3>Assumptions</h3>' + table(a.items, [['name', 'Item'], ['value', 'Value'], ['unit', 'Unit'], ['label', 'Label'], ['source', 'Source']]);\n  if (k.warnings && k.warnings.length) h += '<ul>' + k.warnings.map(function (w) { return '<li class=\"bad\">' + esc(w) + '</li>'; }).join('') + '</ul>';\n  document.getElementById('howBody').innerHTML = h;\n}\n</script>\n</body>\n</html>\n",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/html; charset=utf-8"
+              }
+            ]
+          }
+        }
+      },
+      "id": "84464925-d682-4837-bcaa-a04a9a21c890",
+      "name": "Return Page",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        848,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "path": "greenventure-dashboard",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "*"
+        }
+      },
+      "id": "17766e35-7653-421c-9a40-881d11e0807e",
+      "name": "Open Dashboard",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        352,
+        624
+      ],
+      "webhookId": "e891cac4-1ee0-43f9-b5a0-1c00cb2d0ceb"
+    },
+    {
+      "parameters": {
+        "jsCode": "const store = $getWorkflowStaticData('global');\nconst q = ($json && $json.query) || {};\nconst wanted = q.session ? String(q.session) : '';\nconst k = (wanted && store.kpis_by_session && store.kpis_by_session[wanted]) || store.latest || null;\nfunction esc(v) {\n  const map = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' };\n  let o = '';\n  for (const ch of String(v === null || v === undefined ? '' : v)) o += map[ch] || ch;\n  return o;\n}\nfunction n(v, d) {\n  if (v === null || v === undefined || v === '' || !Number.isFinite(Number(v))) return 'n/a';\n  return Number(v).toLocaleString('en-US', { maximumFractionDigits: d === undefined ? 0 : d });\n}\nfunction card(label, value, sub) {\n  return '<div class=\"card\"><div class=\"lbl\">' + esc(label) + '</div><div class=\"val\">' + value + '</div>' + (sub ? '<div class=\"sub\">' + sub + '</div>' : '') + '</div>';\n}\nlet body = '';\nif (!k) {\n  body = '<div class=\"empty\">No KPIs yet. Ask GreenVenture to model a business and this page will update automatically.</div>';\n} else {\n  const f = k.financial || {}, e = k.environmental || {}, g = k.green_upgrade_delta, a = k.assumptions || {};\n  const cur = esc(f.currency || 'AED');\n  const capex = f.startup_capex || {}, p = f.monthly_profit || {}, pb = f.payback_months || {};\n  const co2 = e.co2e_kg || {};\n  body += '<div class=\"meta\">' + esc(a.business_summary || 'Business plan') + (a.location ? ' - ' + esc(a.location) : '') + '<br>Updated ' + esc(k.updated_at || '') + ' - session ' + esc(k.session_id || '') + '</div>';\n  body += '<h2>Financial</h2><div class=\"grid\">';\n  body += card('Startup CAPEX (likely)', cur + ' ' + n(capex.likely), 'Range ' + n(capex.low) + ' to ' + n(capex.high));\n  body += card('Monthly profit - Low', cur + ' ' + n(p.low), '');\n  body += card('Monthly profit - Likely', cur + ' ' + n(p.likely), '');\n  body += card('Monthly profit - High', cur + ' ' + n(p.high), '');\n  body += card('Payback (likely)', n(pb.likely, 1) + ' months', 'Low ' + n(pb.low, 1) + ' / High ' + n(pb.high, 1));\n  body += '</div><h2>Environmental (likely, per month)</h2><div class=\"grid\">';\n  body += card('CO2e', n(co2.total, 1) + ' kg', 'Energy ' + n(co2.energy, 1) + ' / Water ' + n(co2.water, 1) + ' / Waste ' + n(co2.waste, 1));\n  body += card('Water', n(e.water_m3, 1) + ' m3', '');\n  body += card('Energy', n(e.energy_kwh, 0) + ' kWh', '');\n  body += card('Waste diversion', n(e.waste_diversion_pct, 1) + ' %', 'Landfill ' + n(e.landfill_waste_kg, 1) + ' kg');\n  body += '</div>';\n  if (g) {\n    body += '<h2>Green trade-offs</h2><div class=\"panel\"><p>' + esc(g.description || '') + '</p><div class=\"grid\">';\n    body += card('Extra CAPEX', cur + ' ' + n(g.extra_capex), '');\n    body += card('Profit change / month', cur + ' ' + n(g.monthly_profit_change), g.still_profitable ? 'Still profitable' : 'Not profitable');\n    body += card('CO2e change / month', n(g.co2e_kg_change, 1) + ' kg', '');\n    body += card('Diversion change', n(g.waste_diversion_pct_change, 1) + ' pts', '');\n    body += '</div>' + (g.trade_offs ? '<p class=\"sub\">Trade-offs: ' + esc(g.trade_offs) + '</p>' : '') + '</div>';\n  }\n  const items = Array.isArray(a.items) ? a.items : [];\n  body += '<h2>Assumptions</h2><div class=\"panel\"><table><tr><th>Item</th><th>Value</th><th>Label</th><th>Source</th></tr>';\n  if (!items.length) body += '<tr><td colspan=\"4\">None listed.</td></tr>';\n  items.slice(0, 60).forEach((it) => {\n    body += '<tr><td>' + esc(it.name) + '</td><td>' + esc(it.value) + ' ' + esc(it.unit || '') + '</td><td><span class=\"tag\">' + esc(it.label) + '</span></td><td>' + esc(it.source || '') + '</td></tr>';\n  });\n  body += '</table></div>';\n  if (Array.isArray(k.warnings) && k.warnings.length) body += '<div class=\"warn\">' + k.warnings.map(esc).join('<br>') + '</div>';\n}\nconst html = '<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta http-equiv=\"refresh\" content=\"4\"><title>GreenVenture KPI Dashboard</title><style>'\n  + 'body{margin:0;background:#0f1512;color:#e6efe9;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}'\n  + 'header{padding:18px 24px;background:#13201a;border-bottom:1px solid #22362b}header h1{margin:0;font-size:22px;color:#6fdc9a}'\n  + 'main{max-width:1100px;margin:0 auto;padding:18px 24px}h2{font-size:15px;text-transform:uppercase;letter-spacing:.08em;color:#8fb8a0;margin:22px 0 10px}'\n  + '.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px}'\n  + '.card{background:#17241d;border:1px solid #24392d;border-radius:12px;padding:14px}.lbl{font-size:12px;color:#8fb8a0}.val{font-size:24px;font-weight:700;margin-top:6px;color:#f3fff7}.sub{font-size:12px;color:#9db3a5;margin-top:6px}'\n  + '.panel{background:#17241d;border:1px solid #24392d;border-radius:12px;padding:14px}table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:6px 8px;border-bottom:1px solid #24392d;text-align:left;vertical-align:top}th{color:#8fb8a0}'\n  + '.tag{font-size:11px;padding:2px 8px;border-radius:10px;background:#22362b;color:#9fe3b9}.meta{color:#9db3a5;font-size:13px}.empty{padding:40px;text-align:center;color:#9db3a5}.warn{margin-top:14px;color:#f2b36b;font-size:13px}'\n  + '</style></head><body><header><h1>GreenVenture - Live KPI Scorecard</h1></header><main>' + body\n  + '<p class=\"sub\">Refreshes every 4 seconds. Figures are computed in code from the labelled assumptions.</p></main>'\n  + '<script>setTimeout(() => window.location.reload(), 4000);</script></body></html>';\nreturn [{ json: { html } }];\n"
+      },
+      "id": "eb72bafb-4d2c-4797-a470-969f6080a100",
+      "name": "Build Dashboard",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        624,
+        752
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.html }}",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/html; charset=utf-8"
+              },
+              {
+                "name": "Cache-Control",
+                "value": "no-store"
+              }
+            ]
+          }
+        }
+      },
+      "id": "ef72c960-62e4-45c5-8eda-06de723a9411",
+      "name": "Return Dashboard",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        848,
+        752
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Receive Message": {
+      "main": [
+        [
+          {
+            "node": "Has Audio?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Audio?": {
+      "main": [
+        [
+          {
+            "node": "Transcribe Audio",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Normalize Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Transcribe Audio": {
+      "main": [
+        [
+          {
+            "node": "Normalize Input",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Normalize Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Input": {
+      "main": [
+        [
+          {
+            "node": "Has Message?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Message?": {
+      "main": [
+        [
+          {
+            "node": "Sustainability Adviser",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ask To Repeat",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sustainability Adviser": {
+      "main": [
+        [
+          {
+            "node": "Finalize KPIs",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Finalize KPIs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Sustainability Adviser",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Conversation Memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "Sustainability Adviser",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "calculate_greenventure_metrics": {
+      "ai_tool": [
+        [
+          {
+            "node": "Sustainability Adviser",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "lookup_uae_factsheet": {
+      "ai_tool": [
+        [
+          {
+            "node": "Sustainability Adviser",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "calculator": {
+      "ai_tool": [
+        [
+          {
+            "node": "Sustainability Adviser",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "fact_sheet_lookup": {
+      "ai_tool": [
+        [
+          {
+            "node": "Sustainability Adviser",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "web_search": {
+      "ai_tool": [
+        [
+          {
+            "node": "Sustainability Adviser",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Structured Response": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Sustainability Adviser",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Finalize KPIs": {
+      "main": [
+        [
+          {
+            "node": "Collect Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect Reply": {
+      "main": [
+        [
+          {
+            "node": "Speak Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Speak Reply": {
+      "main": [
+        [
+          {
+            "node": "Encode Audio",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Response": {
+      "main": [
+        [
+          {
+            "node": "Return JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Encode Audio": {
+      "main": [
+        [
+          {
+            "node": "Build Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask To Repeat": {
+      "main": [
+        [
+          {
+            "node": "Collect Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Open Voice Page": {
+      "main": [
+        [
+          {
+            "node": "Wants Download?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wants Download?": {
+      "main": [
+        [
+          {
+            "node": "Download Page",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Open Dashboard": {
+      "main": [
+        [
+          {
+            "node": "Build Dashboard",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Dashboard": {
+      "main": [
+        [
+          {
+            "node": "Return Dashboard",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true
+  },
+  "versionId": "4a84f226-163f-40a5-996b-f9325945d4b4",
+  "meta": {
+    "instanceId": "c0df36e46372a6de82cfe1a373af6e5afaaae486bf91aa185a4c14fb68ecfb20"
+  },
+  "nodeGroups": [
+    {
+      "id": "f5c86248-8ffc-4ec5-b99e-3e14be316419",
+      "name": "Serve the voice page",
+      "nodeIds": [
+        "5b1e7c2a-9d4f-4e1b-8a3c-2f6d7e9a1b01",
+        "6c2f8d3b-0e5a-4f2c-9b4d-3a7e8f0b2c12",
+        "84464925-d682-4837-bcaa-a04a9a21c890"
+      ],
+      "description": "Shows the voice page, or downloads it as greenventure.html when ?download=1 is added."
+    },
+    {
+      "id": "d6f926bd-7ed8-400b-ae30-04490156a40f",
+      "name": "Understand the request",
+      "nodeIds": [
+        "35aecbe0-c2d3-4e6c-b217-ca253817564c",
+        "b52b0ee0-9d04-4a20-b8aa-001c4fb90f32",
+        "5c0e34bc-88f0-4480-9017-2f57f0dec6c5",
+        "bf80fc2a-e6ab-40e6-9049-01836440c877"
+      ],
+      "description": "Takes typed JSON or an uploaded recording, transcribes speech, and checks there is something to answer"
+    },
+    {
+      "id": "d435152f-34df-4328-8835-e048dfea1e05",
+      "name": "Advise and calculate",
+      "nodeIds": [
+        "8d950ec8-e83c-496d-9ebe-a6239c3d3f21",
+        "34190b75-1f40-479f-b539-8d48da3914d5",
+        "e683cce4-2c3a-4dcb-a027-151862483d8e",
+        "0df11803-44c7-4c89-8aab-076a65d8fcd5",
+        "67050d05-e879-4f8c-b048-b9562ebc58ab",
+        "b85607bb-02bd-432b-94e1-baf781f5aaca",
+        "d2dbff8c-b23e-4b45-991b-b9eb2768215a",
+        "d7fe9415-6ca6-42f5-9109-f9eb587f7a2f",
+        "4f792b70-7e0a-4871-9458-ddea6599c87f",
+        "7b2666af-1178-438e-8f65-8938d18366cf"
+      ],
+      "description": "Plans the business with Dubai tariffs, recomputes every KPI in code, and saves the latest scorecard for the dashboard"
+    },
+    {
+      "id": "6a2f3672-ab88-4be3-b300-06a0e91de9a1",
+      "name": "Reply with voice",
+      "nodeIds": [
+        "ff7afe93-fe7f-49ac-93db-947c2cb5785e",
+        "8c11872b-d4d8-4e9f-b4c0-1c3a8e6e6527",
+        "ca0b552b-c838-4ccf-b8e1-d68027476a43",
+        "df7f3f79-dfb3-4f60-93f4-edeafa07b6cd",
+        "b3a72f37-aed0-42c6-8e55-0a972b246710"
+      ],
+      "description": "Turns the answer into speech and returns spoken_reply, kpis and audio to the caller"
+    },
+    {
+      "id": "3b1faffd-f885-4b68-84d8-964d8600fb89",
+      "name": "Show live scorecard",
+      "nodeIds": [
+        "eb72bafb-4d2c-4797-a470-969f6080a100",
+        "ef72c960-62e4-45c5-8eda-06de723a9411"
+      ],
+      "description": "Reads the latest saved KPIs and returns a dark-mode scorecard that refreshes every 4 seconds"
+    }
+  ],
+  "id": "xg3eBVHnPHfqmZSG",
+  "tags": []
+}
